@@ -15,6 +15,7 @@ class HyundaiSafetyFlagsSP:
   HAS_LDA_BUTTON = 4
   NON_SCC = 8
   CCNC = 16
+  LOW_SPEED_TORQUE = 1024  # personal fork; avoids interceptor branch bits (32, 64, 128 and 11 to 14)
 
 
 class HyundaiFlagsSP(IntFlag):
@@ -33,3 +34,4 @@ class HyundaiFlagsSP(IntFlag):
   SPEED_LIMIT_AVAILABLE = 2 ** 9  # platforms with speed limit data available
   HAS_LKAS12 = 2 ** 10
   CCNC = 2 ** 11
+  LOW_SPEED_TORQUE = 2 ** 20  # personal fork: more steering torque below ~40 km/h (HyundaiLowSpeedTorque param)

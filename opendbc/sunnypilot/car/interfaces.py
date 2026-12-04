@@ -16,14 +16,14 @@ from opendbc.car.chrysler.values import ChryslerFlags
 from opendbc.car.ford.values import FordFlags
 from opendbc.car.gm.values import GMFlags
 from opendbc.car.honda.values import HondaFlags
-from opendbc.car.hyundai.values import HyundaiFlags
+from opendbc.car.hyundai.values import CAR as HYUNDAI_CAR, HyundaiFlags
 from opendbc.car.subaru.values import SubaruFlags
 from opendbc.car.toyota.values import ToyotaFlags
 from opendbc.car.volkswagen.values import VolkswagenFlags
 from opendbc.car.toyota.values import ToyotaSafetyFlags
 from opendbc.sunnypilot.car.hyundai.enable_radar_tracks import enable_radar_tracks as hyundai_enable_radar_tracks
 from opendbc.sunnypilot.car.hyundai.longitudinal.helpers import LongitudinalTuningType
-from opendbc.sunnypilot.car.hyundai.values import HyundaiFlagsSP
+from opendbc.sunnypilot.car.hyundai.values import HyundaiFlagsSP, HyundaiSafetyFlagsSP
 from opendbc.sunnypilot.car.rivian.values import RivianFlagsSP
 from opendbc.sunnypilot.car.subaru.values_ext import SubaruFlagsSP, SubaruSafetyFlagsSP
 from opendbc.sunnypilot.car.tesla.values import MadsScreenButtonType, TeslaFlagsSP, TeslaSafetyFlagsSP
@@ -113,6 +113,7 @@ def setup_interfaces(CI, CP: structs.CarParams, CP_SP: structs.CarParamsSP,
   params_dict = {k: v for param in params_list for k, v in param.items()}
 
   _initialize_custom_longitudinal_tuning(CI, CP, CP_SP, params_dict)
+  _initialize_hyundai_low_speed_torque(CP, CP_SP, params_dict)
   _initialize_coop_steering(CP, CP_SP, params_dict)
   _initialize_tesla_mads_screen_button(CP, CP_SP, params_dict)
   _initialize_radar_tracks(CP, CP_SP, can_recv, can_send)
@@ -132,6 +133,23 @@ def _initialize_custom_longitudinal_tuning(CI, CP: structs.CarParams, CP_SP: str
       CP_SP.flags |= HyundaiFlagsSP.LONG_TUNING_PREDICTIVE.value
 
   _ = CI.get_longitudinal_tuning_sp(CP, CP_SP)
+
+
+# Personal fork: only the car this was scoped and tested for
+LOW_SPEED_TORQUE_CARS = (HYUNDAI_CAR.HYUNDAI_IONIQ_6,)
+
+
+def _initialize_hyundai_low_speed_torque(CP: structs.CarParams, CP_SP: structs.CarParamsSP,
+                                         params_dict: dict[str, str]) -> None:
+  if CP.brand != 'hyundai' or CP.carFingerprint not in LOW_SPEED_TORQUE_CARS:
+    return
+  if CP.steerControlType != structs.CarParams.SteerControlType.torque:
+    return
+  if int(params_dict.get("HyundaiLowSpeedTorque", 0)) != 1:
+    return
+
+  CP_SP.flags |= HyundaiFlagsSP.LOW_SPEED_TORQUE.value
+  CP_SP.safetyParam |= HyundaiSafetyFlagsSP.LOW_SPEED_TORQUE
 
 
 def _initialize_coop_steering(CP: structs.CarParams, CP_SP: structs.CarParamsSP,

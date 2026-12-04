@@ -119,6 +119,10 @@ static void hyundai_canfd_rx_hook(const CANPacket_t *msg) {
     uint32_t rr = (GET_BYTES_LE(msg, 14, 2)) & 0x3FFFU;
     safety.vehicle_moving = (fl > HYUNDAI_STANDSTILL_THRSLD) || (fr > HYUNDAI_STANDSTILL_THRSLD) ||
                      (rl > HYUNDAI_STANDSTILL_THRSLD) || (rr > HYUNDAI_STANDSTILL_THRSLD);
+
+    // average wheel speed, 0.03125 kph per bit (the ADAS ECU interceptor branch adds the same update)
+    uint32_t wheel_speed_sum = fl + fr + rl + rr;
+    UPDATE_VEHICLE_SPEED((float)wheel_speed_sum / 4.0f * 0.03125f * KPH_TO_MS);
   }
 
   // cruise state
@@ -159,7 +163,36 @@ static bool hyundai_canfd_tx_hook(const CANPacket_t *msg) {
     int desired_torque = from_offset((GET_BYTES_LE(msg, 5, 2) >> 1U) & 0x7FFU, 1024);
     bool steer_req = GET_BIT(msg, 52U);
 
-    if (steer_torque_cmd_checks(desired_torque, steer_req, HYUNDAI_CANFD_STEERING_LIMITS)) {
+    // personal fork: more torque below ~40 km/h for tight turns (precedent: rivian.h dynamic torque, comma taco2).
+    // The car side blends 384 to 270 between 8 and 11 m/s and drops the faster ramps at 11 m/s.
+    // These limits apply while every recent speed sample is below 13 m/s (2 m/s margin).
+    // max_rate_down stays at stock: it is the minimum wind-down when the driver overpowers, not a cap on
+    // releasing torque (releasing faster is always allowed), so the car's faster unwind needs no change here.
+    const TorqueSteeringLimits HYUNDAI_CANFD_LOW_SPEED_STEERING_LIMITS = {
+      .max_torque = 384,
+      .dynamic_max_torque = true,
+      .max_torque_lookup = {
+        {8.f, 11.f, 13.f},
+        {384.f, 270.f, 270.f},
+      },
+      .max_rt_delta = 112,
+      .max_rate_up = 3,
+      .max_rate_down = 3,
+      .driver_torque_allowance = 250,
+      .driver_torque_multiplier = 2,
+      .type = TorqueDriverLimited,
+
+      .min_valid_request_frames = 89,
+      .max_invalid_request_frames = 2,
+      .min_valid_request_rt_interval = 810000,
+      .has_steer_req_tolerance = true,
+    };
+
+    const bool low_speed = safety_setup.hyundai_canfd_low_speed_torque &&
+                           (vehicle_speed_ms(safety.vehicle_speed.max) < 13.0f);
+    const TorqueSteeringLimits steering_limits = low_speed ? HYUNDAI_CANFD_LOW_SPEED_STEERING_LIMITS : HYUNDAI_CANFD_STEERING_LIMITS;
+
+    if (steer_torque_cmd_checks(desired_torque, steer_req, steering_limits)) {
       tx = false;
     }
   }

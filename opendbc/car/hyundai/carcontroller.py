@@ -1,3 +1,4 @@
+import copy
 import numpy as np
 from opendbc.can import CANPacker
 from opendbc.car import Bus, DT_CTRL, make_tester_present_msg, structs
@@ -14,6 +15,7 @@ from opendbc.sunnypilot.car.hyundai.icbm import IntelligentCruiseButtonManagemen
 from opendbc.sunnypilot.car.hyundai.longitudinal.controller import LongitudinalController
 from opendbc.sunnypilot.car.hyundai.lead_data_ext import LeadDataCarController
 from opendbc.sunnypilot.car.hyundai.mads import MadsCarController
+from opendbc.sunnypilot.car.hyundai.values import HyundaiFlagsSP
 
 VisualAlert = structs.CarControl.HUDControl.VisualAlert
 LongCtrlState = structs.CarControl.Actuators.LongControlState
@@ -67,6 +69,10 @@ class CarController(CarControllerBase, CcncCarController, EsccCarController, Lea
     IntelligentCruiseButtonManagementInterface.__init__(self, CP, CP_SP)
     self.CAN = CanBus(CP)
     self.params = CarControllerParams(CP)
+    self.low_speed_torque = bool(CP_SP.flags & HyundaiFlagsSP.LOW_SPEED_TORQUE)
+    self.params_low_speed = copy.copy(self.params)
+    self.params_low_speed.STEER_DELTA_UP = CarControllerParams.LOW_SPEED_STEER_DELTA_UP
+    self.params_low_speed.STEER_DELTA_DOWN = CarControllerParams.LOW_SPEED_STEER_DELTA_DOWN
     self.packer = CANPacker(dbc_names[Bus.pt])
     self.angle_limit_counter = 0
 
@@ -75,6 +81,16 @@ class CarController(CarControllerBase, CcncCarController, EsccCarController, Lea
     self.car_fingerprint = CP.carFingerprint
     self.last_button_frame = 0
     self.cancel_counter = 0
+
+  def get_steer_limits(self, v_ego_raw: float) -> tuple[int, CarControllerParams]:
+    # Personal fork: below ~40 km/h, allow up to 384 with faster ramps so tight turns fit. Same scheme as Rivian:
+    # actuators.torque is scaled by the speed-dependent max. Safety allows this below 13 m/s; we stop at 11 m/s.
+    if not self.low_speed_torque:
+      return self.params.STEER_MAX, self.params
+
+    steer_max = round(float(np.interp(v_ego_raw, CarControllerParams.LOW_SPEED_TORQUE_BP, CarControllerParams.LOW_SPEED_TORQUE_V)))
+    steer_params = self.params_low_speed if v_ego_raw < CarControllerParams.LOW_SPEED_RAMP_MAX_SPEED else self.params
+    return steer_max, steer_params
 
   def update(self, CC, CC_SP, CS, now_nanos):
     EsccCarController.update_escc(self, CS)
@@ -87,8 +103,9 @@ class CarController(CarControllerBase, CcncCarController, EsccCarController, Lea
     hud_control = CC.hudControl
 
     # steering torque
-    new_torque = int(round(actuators.torque * self.params.STEER_MAX))
-    apply_torque = apply_driver_steer_torque_limits(new_torque, self.apply_torque_last, CS.out.steeringTorque, self.params)
+    steer_max, steer_params = self.get_steer_limits(CS.out.vEgoRaw)
+    new_torque = int(round(actuators.torque * steer_max))
+    apply_torque = apply_driver_steer_torque_limits(new_torque, self.apply_torque_last, CS.out.steeringTorque, steer_params, steer_max)
 
     # >90 degree steering fault prevention
     self.angle_limit_counter, apply_steer_req = common_fault_avoidance(abs(CS.out.steeringAngleDeg) >= MAX_ANGLE, CC.latActive,
@@ -143,7 +160,7 @@ class CarController(CarControllerBase, CcncCarController, EsccCarController, Lea
     can_sends.extend(IntelligentCruiseButtonManagementInterface.update_icbm(self, CS, CC_SP, self.packer, self.frame, self.last_button_frame, self.CAN))
 
     new_actuators = actuators.as_builder()
-    new_actuators.torque = apply_torque / self.params.STEER_MAX
+    new_actuators.torque = apply_torque / steer_max
     new_actuators.torqueOutputCan = apply_torque
     new_actuators.accel = self.tuning.actual_accel
 

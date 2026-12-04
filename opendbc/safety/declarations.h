@@ -424,6 +424,7 @@ typedef struct {
   bool hyundai_has_lda_button;
   bool hyundai_non_scc;
   bool hyundai_ccnc;
+  bool hyundai_canfd_low_speed_torque;  // personal fork: more steering torque below ~40 km/h
 
   bool subaru_stop_and_go;
 

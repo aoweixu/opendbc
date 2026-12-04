@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 from opendbc.testing import parameterized_class
 import unittest
+import numpy as np
 
 from opendbc.car.hyundai.values import HyundaiSafetyFlags
 from opendbc.sunnypilot.car.hyundai.values import HyundaiSafetyFlagsSP
@@ -257,6 +258,102 @@ class TestHyundaiCanfdLKASteeringLongEV(hyundai_common.HyundaiLongitudinalBase, 
   def _tx_acc_state_msg(self, enable):
     values = {"MainMode_ACC": enable}
     return self.packer.make_can_msg_safety("SCC_CONTROL", self.PT_BUS, values)
+
+
+class HyundaiCanfdLowSpeedTorqueMixin:
+  """Personal fork: more steering torque below ~40 km/h (HyundaiSafetyFlagsSP.LOW_SPEED_TORQUE)."""
+  _safety_param_sp = HyundaiSafetyFlagsSP.LOW_SPEED_TORQUE
+
+  MAX_RATE_UP = 3
+  MAX_RATE_DOWN = 3  # minimum wind-down under driver override, same as stock
+  MAX_TORQUE_LOOKUP = [8, 11, 13], [384, 270, 270]
+  DYNAMIC_MAX_TORQUE = True
+  MAX_RT_DELTA = 112
+
+  STOCK_MAX_TORQUE = 270
+  STOCK_MAX_RATE_UP = 2
+
+  @property
+  def _torque_speed_range(self):
+    # the common torque tests assume one set of rates at every speed; the low-speed set ends at 13 m/s
+    return np.concatenate([np.arange(0, 8, 2), np.arange(8, 12.5, 0.5)])
+
+  def _wheel_speed_msg_ms(self, speed):
+    values = {f"WHL_Spd{pos}Val": speed * 3.6 for pos in ("FL", "FR", "RL", "RR")}
+    return self.packer.make_can_msg_safety("WHEEL_SPEEDS", self.PT_BUS, values)
+
+  def _reset_speed_measurement(self, speed):
+    for _ in range(common.MAX_SAMPLE_VALS):
+      self._rx(self._wheel_speed_msg_ms(speed))
+
+  def _get_max_torque(self, speed):
+    # Wheel speeds are 0.03125 kph per bit, so the measured speed can land slightly off the requested one.
+    # Use what safety measured, with the same float32 math as safety_interpolate() and the (int) cast.
+    x = np.float32(self.safety.get_vehicle_speed_min()) - np.float32(1.0)
+    xs = [np.float32(b) for b in self.MAX_TORQUE_LOOKUP[0]]
+    ys = [np.float32(t) for t in self.MAX_TORQUE_LOOKUP[1]]
+    ret = ys[-1]
+    if x <= xs[0]:
+      ret = ys[0]
+    else:
+      for i in range(1, len(xs)):
+        if x < xs[i]:
+          ret = ((ys[i] - ys[i - 1]) * (x - xs[i - 1]) / (xs[i] - xs[i - 1])) + ys[i - 1]
+          break
+    return min(int(ret + np.float32(1.0)), self.MAX_TORQUE)
+
+  def _check_limits(self, max_torque, max_rate_up):
+    self._set_prev_torque(max_torque)
+    self.assertTrue(self._tx(self._torque_cmd_msg(max_torque)))
+    self._set_prev_torque(max_torque + 1)
+    self.assertFalse(self._tx(self._torque_cmd_msg(max_torque + 1)))
+    self._set_prev_torque(0)
+    self.assertTrue(self._tx(self._torque_cmd_msg(max_rate_up)))
+    self._set_prev_torque(0)
+    self.assertFalse(self._tx(self._torque_cmd_msg(max_rate_up + 1)))
+
+  def test_low_speed_limits_below_gate(self):
+    self.safety.set_controls_allowed(True)
+    self._reset_torque_driver_measurement(0)
+    for speed in (0., 3., 6., 8.5):
+      self._reset_speed_measurement(speed)
+      self._check_limits(self._get_max_torque(speed), self.MAX_RATE_UP)
+    self._reset_speed_measurement(5.)
+    self._check_limits(384, self.MAX_RATE_UP)
+
+  def test_stock_limits_above_gate(self):
+    self.safety.set_controls_allowed(True)
+    self._reset_torque_driver_measurement(0)
+    for speed in (13.5, 20., 30.):
+      self._reset_speed_measurement(speed)
+      self._check_limits(self.STOCK_MAX_TORQUE, self.STOCK_MAX_RATE_UP)
+
+  def test_gate_uses_highest_recent_speed(self):
+    # a single fast sample among slow ones keeps the stock limits
+    self.safety.set_controls_allowed(True)
+    self._reset_torque_driver_measurement(0)
+    self._reset_speed_measurement(5.)
+    self._rx(self._wheel_speed_msg_ms(14.))
+    self._check_limits(self.STOCK_MAX_TORQUE, self.STOCK_MAX_RATE_UP)
+
+  def test_no_torque_when_not_allowed(self):
+    self._reset_speed_measurement(5.)
+    self.safety.set_controls_allowed(False)
+    self._set_prev_torque(0)
+    self.assertFalse(self._tx(self._torque_cmd_msg(1)))
+    self.assertTrue(self._tx(self._torque_cmd_msg(0)))
+
+
+# Ioniq 6 with HDA II, steering relayed through the ADAS ECU (LKAS message)
+class TestHyundaiCanfdLKASteeringEVLowSpeedTorque(HyundaiCanfdLowSpeedTorqueMixin, TestHyundaiCanfdLKASteeringEV):
+  pass
+
+
+# Same car with sunnypilot long (ADAS ECU interceptor): steering sent straight to the rack (LFA message)
+class TestHyundaiCanfdLKASteeringLongEVLowSpeedTorque(HyundaiCanfdLowSpeedTorqueMixin, TestHyundaiCanfdLKASteeringLongEV):
+  pass
+
+
 # Tests longitudinal for ICE, hybrid, EV cars with LFA steering
 class TestHyundaiCanfdLFASteeringLongBase(hyundai_common.HyundaiLongitudinalBase, TestHyundaiCanfdLFASteeringBase):
 

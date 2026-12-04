@@ -17,6 +17,8 @@ enum {
   HYUNDAI_PARAM_SP_HAS_LDA_BUTTON = 4,
   HYUNDAI_PARAM_SP_NON_SCC = 8,
   HYUNDAI_PARAM_SP_CCNC = 16,
+  // personal fork. 1024 avoids bits taken on the ADAS ECU interceptor branch (32, 64, 128 and 11 to 14)
+  HYUNDAI_PARAM_SP_LOW_SPEED_TORQUE = 1024,
 };
 
 static void hyundai_common_init(uint16_t param) {
@@ -41,6 +43,7 @@ static void hyundai_common_init(uint16_t param) {
   safety_setup.hyundai_has_lda_button = GET_FLAG(safety_setup.current_safety_param_sp, HYUNDAI_PARAM_SP_HAS_LDA_BUTTON);
   safety_setup.hyundai_non_scc = GET_FLAG(safety_setup.current_safety_param_sp, HYUNDAI_PARAM_SP_NON_SCC);
   safety_setup.hyundai_ccnc = GET_FLAG(safety_setup.current_safety_param_sp, HYUNDAI_PARAM_SP_CCNC);
+  safety_setup.hyundai_canfd_low_speed_torque = GET_FLAG(safety_setup.current_safety_param_sp, HYUNDAI_PARAM_SP_LOW_SPEED_TORQUE);
 
   safety.hyundai_last_button_interaction = HYUNDAI_PREV_BUTTON_SAMPLES;
 

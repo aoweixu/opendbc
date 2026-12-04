@@ -17,6 +17,16 @@ class CarControllerParams:
   ACCEL_MIN = -3.5 # m/s^2
   ACCEL_MAX = 2.0 # m/s^2
 
+  # Personal fork: more steering torque below ~40 km/h so tight turns fit (HyundaiFlagsSP.LOW_SPEED_TORQUE).
+  # Precedent: commaai taco2 (Kia EV6, 2022) and Rivian's speed-based torque limit.
+  # Must stay in sync with HYUNDAI_CANFD_LOW_SPEED_STEERING_LIMITS in safety/modes/hyundai_canfd.h, which allows
+  # these values while every recent speed sample is below 13 m/s.
+  LOW_SPEED_TORQUE_BP = [8., 11.]  # m/s
+  LOW_SPEED_TORQUE_V = [384., 270.]
+  LOW_SPEED_RAMP_MAX_SPEED = 11.  # m/s, faster ramps only below this
+  LOW_SPEED_STEER_DELTA_UP = 3
+  LOW_SPEED_STEER_DELTA_DOWN = 7
+
   def __init__(self, CP):
     self.STEER_DELTA_UP = 3
     self.STEER_DELTA_DOWN = 7
